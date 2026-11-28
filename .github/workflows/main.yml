@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       session_minutes:
-        description: 'Session duration after setup (15-320 minutes)'
+        description: 'Session duration after setup (15-330 minutes; job limit is 360 minutes total)'
         required: true
-        default: '310'
+        default: '330'
         type: string
 permissions:
   contents: read
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   desktop:
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 360
     defaults:
       run:
@@ -336,8 +336,8 @@ jobs:
           RD_PASSWORD: ${{ secrets.RUSTDESK_PASSWORD }}
         run: |
           $minutes = 0
-          if (-not [int]::TryParse($env:MINUTES, [ref]$minutes) -or $minutes -lt 15 -or $minutes -gt 320) {
-            throw 'Session duration must be an integer from 15 to 320.'
+          if (-not [int]::TryParse($env:MINUTES, [ref]$minutes) -or $minutes -lt 15 -or $minutes -gt 330) {
+            throw 'Session duration must be an integer from 15 to 330.'
           }
           if ([string]::IsNullOrWhiteSpace($env:TS_KEY)) { throw 'Add TAILSCALE_AUTH_KEY to repository secrets.' }
           if ($env:RD_PASSWORD.Length -lt 12 -or $env:RD_PASSWORD -match '[\r\n]') { throw 'Add RUSTDESK_PASSWORD: at least 12 characters, no line breaks.' }
@@ -349,6 +349,20 @@ jobs:
       - name: Install desktop experience
         timeout-minutes: 8
         run: .\scripts\Install-Desktop.ps1
+      - name: Download Roblox Studio installer and add Gemini shortcut
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          $downloads = Join-Path $env:USERPROFILE 'Downloads'
+          New-Item -ItemType Directory -Force $downloads | Out-Null
+          $installer = Join-Path $downloads 'RobloxStudioLauncherBeta.exe'
+          Invoke-WebRequest -Uri 'https://setup.rbxcdn.com/RobloxStudioLauncherBeta.exe' -OutFile $installer
+          if (-not (Test-Path $installer) -or (Get-Item $installer).Length -lt 100000) {
+            throw 'Roblox Studio installer download could not be verified.'
+          }
+          @('[InternetShortcut]','URL=https://gemini.google.com/') |
+            Set-Content (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Gemini.url') -Encoding ASCII
+          Write-Host 'Roblox Studio installer saved in Downloads; Gemini shortcut added to the desktop.'
       - name: Set Russian language
         timeout-minutes: 15
         continue-on-error: true
@@ -356,6 +370,7 @@ jobs:
           Install-Language -Language ru-RU -ErrorAction Continue
           Set-WinUILanguageOverride -Language ru-RU
           Set-WinUserLanguageList -LanguageList ru-RU,en-US -Force
+          Set-WinDefaultInputMethodOverride -InputTip '0419:00000419'
           Set-WinSystemLocale ru-RU
           Set-Culture ru-RU
           Set-WinHomeLocation -GeoId 203
@@ -373,15 +388,25 @@ jobs:
         continue-on-error: true
         run: |
           $p = $env:USERPROFILE
-          foreach ($d in 'Desktop','Documents','Downloads','Pictures') {
-            if (Test-Path "C:\persist\$d") { robocopy "C:\persist\$d" "$p\$d" /E /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null }
+          foreach ($d in 'Desktop','Documents','Downloads','Pictures','Music','Videos') {
+            if (Test-Path "C:\persist\$d") {
+              New-Item -ItemType Directory -Force "$p\$d" | Out-Null
+              robocopy "C:\persist\$d" "$p\$d" /E /XO /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+            }
           }
           if (Test-Path 'C:\persist\Themes') { robocopy 'C:\persist\Themes' "$env:APPDATA\Microsoft\Windows\Themes" /E /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null }
           if (Test-Path 'C:\persist\desktop.reg') { reg import 'C:\persist\desktop.reg' | Out-Null; rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True }
-          if (Test-Path 'C:\persist\Chrome') {
-            Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
-            robocopy 'C:\persist\Chrome' "$env:LOCALAPPDATA\Google\Chrome\User Data" /E /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+          if (Test-Path 'C:\persist\sound-scheme.reg') { reg import 'C:\persist\sound-scheme.reg' | Out-Null }
+          $bookmarkSource = 'C:\persist\ChromeBookmarks\Bookmarks'
+          $chromeDefault = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\Default'
+          if (Test-Path $bookmarkSource) {
+            New-Item -ItemType Directory -Force $chromeDefault | Out-Null
+            Copy-Item $bookmarkSource (Join-Path $chromeDefault 'Bookmarks') -Force
           }
+          Set-Service Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
+          Start-Service Audiosrv -ErrorAction SilentlyContinue
+          Set-Service AudioEndpointBuilder -StartupType Automatic -ErrorAction SilentlyContinue
+          Start-Service AudioEndpointBuilder -ErrorAction SilentlyContinue
           New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name RestoreOnStartup -Value 1 -PropertyType DWord -Force | Out-Null
           exit 0
@@ -405,14 +430,23 @@ jobs:
         run: |
           $p = $env:USERPROFILE
           New-Item -ItemType Directory -Force C:\persist | Out-Null
-          foreach ($d in 'Desktop','Documents','Downloads','Pictures') {
-            robocopy "$p\$d" "C:\persist\$d" /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+          foreach ($d in 'Desktop','Documents','Downloads','Pictures','Music','Videos') {
+            New-Item -ItemType Directory -Force "C:\persist\$d" | Out-Null
+            if (Test-Path "$p\$d") {
+              robocopy "$p\$d" "C:\persist\$d" /E /XO /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+            }
           }
-          robocopy "$env:APPDATA\Microsoft\Windows\Themes" 'C:\persist\Themes' /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+          New-Item -ItemType Directory -Force 'C:\persist\Themes' | Out-Null
+          robocopy "$env:APPDATA\Microsoft\Windows\Themes" 'C:\persist\Themes' /E /XO /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
           reg export 'HKCU\Control Panel\Desktop' 'C:\persist\desktop.reg' /y | Out-Null
-          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Sleep 3
-          robocopy "$env:LOCALAPPDATA\Google\Chrome\User Data" 'C:\persist\Chrome' /MIR /XD Cache 'Code Cache' GPUCache GrShaderCache ShaderCache 'Service Worker' /R:1 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+          reg export 'HKCU\AppEvents\Schemes' 'C:\persist\sound-scheme.reg' /y | Out-Null
+          $bookmarks = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data\Default\Bookmarks'
+          if (Test-Path $bookmarks) {
+            New-Item -ItemType Directory -Force 'C:\persist\ChromeBookmarks' | Out-Null
+            Copy-Item $bookmarks 'C:\persist\ChromeBookmarks\Bookmarks' -Force
+          }
+          Set-Service Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
+          Set-Service AudioEndpointBuilder -StartupType Automatic -ErrorAction SilentlyContinue
           exit 0
       - name: Upload PC state to cache
         if: always()
