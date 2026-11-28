@@ -363,20 +363,6 @@ jobs:
           @('[InternetShortcut]','URL=https://gemini.google.com/') |
             Set-Content (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Gemini.url') -Encoding ASCII
           Write-Host 'Roblox Studio installer saved in Downloads; Gemini shortcut added to the desktop.'
-      - name: Set Russian language
-        timeout-minutes: 15
-        continue-on-error: true
-        run: |
-          Install-Language -Language ru-RU -ErrorAction Continue
-          Set-WinUILanguageOverride -Language ru-RU
-          Set-WinUserLanguageList -LanguageList ru-RU,en-US -Force
-          Set-WinDefaultInputMethodOverride -InputTip '0419:00000419'
-          Set-WinSystemLocale ru-RU
-          Set-Culture ru-RU
-          Set-WinHomeLocation -GeoId 203
-          Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true
-          Set-Service Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue
-          Start-Service Audiosrv -ErrorAction SilentlyContinue
       - name: Connect Tailscale and RustDesk
         timeout-minutes: 20
         env:
